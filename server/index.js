@@ -2388,8 +2388,8 @@ app.post('/api/distribute', authRequired, canDistribute, async (req, res) => {
 
       let cepResult = null;
       if (targetTech) {
-        const targetDept = targetTech.department;
-        if (!targetDept) throw { status: 400, error: 'NO_DEPARTMENT', message: 'Teknisyenin bağlı olduğu bölüm yok. Önce kullanıcıya bir bölüm atayın.' };
+        const targetDept = await resolveCepPoolDept(conn, itemId, targetTech.department);
+        if (!targetTech.department) throw { status: 400, error: 'NO_DEPARTMENT', message: 'Teknisyenin bağlı olduğu bölüm yok. Önce kullanıcıya bir bölüm atayın.' };
         // Idempotency guard (same rule as /api/cep-depo/distribute).
         if (purchaseId) {
           const prows = await all(conn, 'SELECT id, status FROM purchases WHERE id = ? FOR UPDATE', [purchaseId]);
@@ -2556,9 +2556,10 @@ app.post('/api/purchases', authRequired, async (req, res) => {
       if (!deptName) {
         return res.status(409).json({ error: 'NO_DEPARTMENT', message: 'Talep oluşturmadan önce bir bölüme atanmalısınız.' });
       }
+      const poolDept = await resolveCepPoolDept(pool, itemId, deptName);
       const balRows = await all(pool,
         'SELECT packQty, unitQty FROM cep_depo_balances WHERE department = ? AND itemId = ?',
-        [deptName, itemId]);
+        [poolDept, itemId]);
       const bal = balRows?.[0];
       if (bal) {
         const itemRows = await all(pool, 'SELECT consumptionUnit, minReactionThreshold FROM item_definitions WHERE id = ?', [itemId]);
@@ -3792,6 +3793,9 @@ const ensureCepDepoTables = async () => {
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`);
 
   await ensureColumn('item_definitions', 'isGlobal', 'isGlobal TINYINT(1) NOT NULL DEFAULT 0');
+  // Shared CEP DEPO pool: when set, every department's distribute/consume/return/request-block for this item
+  // is routed to this pool department (e.g. 'Ortak'). NULL = normal per-department pools.
+  await ensureColumn('item_definitions', 'cepPoolDepartment', 'cepPoolDepartment VARCHAR(150) NULL');
 
   // Backfill from the legacy scalar columns (idempotent — INSERT IGNORE skips rows already migrated)
   await pool.query(`
@@ -3870,6 +3874,14 @@ async function getSetting(key, def = null) {
 }
 // Resolve a caller's department memberships — null means "no filter" (bypass role).
 // Always resolved fresh from the DB per request; never trust JWT or query params.
+// Items with item_definitions.cepPoolDepartment set use one shared CEP DEPO pool across departments.
+async function resolveCepPoolDept(db, itemId, dept) {
+  if (!itemId) return dept;
+  const rows = await all(db, 'SELECT cepPoolDepartment FROM item_definitions WHERE id = ?', [itemId]);
+  const pool = rows?.[0]?.cepPoolDepartment;
+  return pool ? String(pool) : dept;
+}
+
 async function getUserDepartments(userId, role) {
   if (isBypassRole(role)) return null;
   const rows = await all(pool, 'SELECT department FROM user_departments WHERE userId = ?', [userId]);
@@ -3935,7 +3947,7 @@ app.post('/api/cep-depo/distribute', authRequired, canDistributeToCepDepo, async
       const tech = techRows?.[0];
       if (!tech) throw { status: 404, error: 'TECHNICIAN_NOT_FOUND' };
       if (!isLabTechnicianRole(tech.role)) throw { status: 400, error: 'LAB_TECHNICIAN_REQUIRED' };
-      const dept = tech.department;
+      const dept = await resolveCepPoolDept(conn, itemId, tech.department);
       if (!dept) throw { status: 400, error: 'NO_DEPARTMENT', message: 'Teknisyenin bağlı olduğu bölüm yok. Önce kullanıcıya bir bölüm atayın.' };
 
       // Idempotency guard: if a purchaseId is supplied and that purchase is already
@@ -4229,8 +4241,9 @@ app.post('/api/cep-depo/consume', authRequired, async (req, res) => {
       if (!tech) throw { status: 404, error: 'TECHNICIAN_NOT_FOUND' };
       if (!isLabTechnicianRole(tech.role)) throw { status: 400, error: 'LAB_TECHNICIAN_REQUIRED' };
       // ADMIN may target a specific department pool directly; otherwise use the tech's department.
-      const dept = (isAdmin && req.body?.department) ? String(req.body.department) : tech.department;
-      if (!dept) throw { status: 400, error: 'NO_DEPARTMENT', message: 'Bir bölüme atanmış olmalısınız.' };
+      const dept0 = (isAdmin && req.body?.department) ? String(req.body.department) : tech.department;
+      if (!dept0) throw { status: 400, error: 'NO_DEPARTMENT', message: 'Bir bölüme atanmış olmalısınız.' };
+      const dept = await resolveCepPoolDept(conn, itemId, dept0);
 
       const balRows = await all(conn,
         'SELECT * FROM cep_depo_balances WHERE department = ? AND itemId = ? FOR UPDATE',
@@ -4332,8 +4345,9 @@ app.post('/api/cep-depo/return', authRequired, async (req, res) => {
       const techRows = await all(conn, 'SELECT id, username, role, department FROM users WHERE id = ?', [targetTechId]);
       const tech = techRows?.[0];
       if (!tech || !isLabTechnicianRole(tech.role)) throw { status: 400, error: 'LAB_TECHNICIAN_REQUIRED' };
-      const dept = (role === ROLES.ADMIN && req.body?.department) ? String(req.body.department) : tech.department;
-      if (!dept) throw { status: 400, error: 'NO_DEPARTMENT', message: 'Bir bölüme atanmış olmalısınız.' };
+      const dept0 = (role === ROLES.ADMIN && req.body?.department) ? String(req.body.department) : tech.department;
+      if (!dept0) throw { status: 400, error: 'NO_DEPARTMENT', message: 'Bir bölüme atanmış olmalısınız.' };
+      const dept = await resolveCepPoolDept(conn, itemId, dept0);
 
       const balRows = await all(conn,
         'SELECT * FROM cep_depo_balances WHERE department = ? AND itemId = ? FOR UPDATE',
