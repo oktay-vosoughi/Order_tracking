@@ -13,7 +13,7 @@ const { parseTalepNo, buildReplacePlan } = require('./ebysBatchReplace.cjs');
 
 const uuid = () => crypto.randomUUID();
 const newBatchId = () => `TALEP-${uuid().replace(/-/g, '').slice(0, 12).toUpperCase()}`;
-const COPY_COLS = ['itemId', 'itemCode', 'itemName', 'department', 'requestedBy', 'requestedFor', 'overrideReason', 'isCepDepoRequest', 'urgency', 'notes', 'customData'];
+const WANTED_COPY_COLS = ['itemId', 'itemCode', 'itemName', 'department', 'requestedBy', 'requestedFor', 'overrideReason', 'isCepDepoRequest', 'urgency', 'notes', 'customData'];
 
 async function q(conn, sql, params = []) { const [rows] = await conn.query(sql, params); return rows; }
 
@@ -46,6 +46,8 @@ async function execute(conn, cfg, actor = 'oktay') {
   if (!oldBatch) throw new Error('Eski ebys_batches kaydı yok');
   if (oldBatch.approvedAt) throw new Error('Eski paket EBYS onaylı, değiştirilmez');
 
+  // Prod schema can be older than dev: copy only columns that actually exist.
+  const COPY_COLS = WANTED_COPY_COLS.filter((c) => c in oldRows[0]);
   const plan = buildReplacePlan(oldRows, cfg.batches);
   for (const { ref } of plan.batches) {
     const dup = (await q(conn, 'SELECT 1 FROM ebys_batches WHERE ebysReference = ? UNION SELECT 1 FROM purchases WHERE ebysReference = ? AND ebysBatchId <> ?', [ref, ref, cfg.oldBatchId])).length;
@@ -76,7 +78,7 @@ async function execute(conn, cfg, actor = 'oktay') {
     newRows: (await q(conn, 'SELECT COUNT(*) n FROM purchases WHERE ebysBatchId IN (?)', [created.map((c) => c.batchId)]))[0].n
   };
   if (after.oldRemaining || after.oldBatchRemaining || after.newRows !== oldRows.length) throw new Error(`Sonuç doğrulaması başarısız: ${JSON.stringify(after)}`);
-  return { oldRows, oldBatch, created, qtyChanges: plan.qtyChanges, notes: [...new Set(oldRows.map((r) => r.notes || ''))] };
+  return { copyCols: COPY_COLS, oldRows, oldBatch, created, qtyChanges: plan.qtyChanges, notes: [...new Set(oldRows.map((r) => r.notes || ''))] };
 }
 
 async function main() {
@@ -97,6 +99,7 @@ async function main() {
     const result = await execute(conn, cfg);
     console.log(`Eski paket: ${cfg.oldReference} (${cfg.oldBatchId}) — ${result.oldRows.length} satır silinecek`);
     result.created.forEach((c) => console.log(`  Yeni paket ${c.ref}  ${c.batchId}  ${c.lines} kalem`));
+    console.log('Kopyalanan sütunlar:', result.copyCols.join(', '));
     console.log('Miktar farkları:'); result.qtyChanges.forEach((c) => console.log(`  ${c.ref} ${c.code} ${c.name}: ${c.from} -> ${c.to}`));
     console.log('Eski satırlardaki notes değerleri (yeni satırlara kopyalanır):', JSON.stringify(result.notes));
     if (!apply) { await conn.rollback(); console.log('\nDENEME: her şey geri alındı, veritabanı değişmedi. Uygulamak için --apply ekleyin.'); }
