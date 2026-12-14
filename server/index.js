@@ -1909,6 +1909,7 @@ app.get('/api/unified-stock', authRequired, async (req, res) => {
         id.consumptionUnit,
         id.unitsPerPackage,
         id.consumptionUnitType,
+        id.minReactionThreshold,
         id.minStock,
         id.ideal_stock,
         id.max_stock,
@@ -4682,9 +4683,11 @@ async function getSetting(key, def = null) {
 }
 // Resolve a caller's department memberships — null means "no filter" (bypass role).
 // Always resolved fresh from the DB per request; never trust JWT or query params.
-// Items with item_definitions.cepPoolDepartment set use one shared CEP DEPO pool across departments.
+// Items with item_definitions.cepPoolDepartment set use one shared CEP DEPO pool — but only for
+// departments inside a shared stock group (Moleküler Genetik + Moleküler Mikro). Every other
+// department (e.g. SİTOGENETİK) keeps its own per-department CEP DEPO balance for the same item.
 async function resolveCepPoolDept(db, itemId, dept) {
-  if (!itemId) return dept;
+  if (!itemId || !dept || poolMembers(dept).length < 2) return dept;
   const rows = await all(db, 'SELECT cepPoolDepartment FROM item_definitions WHERE id = ?', [itemId]);
   const pool = rows?.[0]?.cepPoolDepartment;
   return pool ? String(pool) : dept;
