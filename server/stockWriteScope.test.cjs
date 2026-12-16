@@ -235,3 +235,26 @@ test('admin switch purchasing_can_add_items=0 restores membership rules for purc
   assert.equal((await run('1')).passed, true);
   assert.equal((await run('0')).passed, false);
 });
+
+test('CEP consumption: multi-department technician consumes from the named membership department', async () => {
+  const MIKRO = 'Moleküler Mikro';
+  const ok = await authorize('/api/cep-depo/consume', { itemId: '601002', department: MIKRO },
+    { role: 'LAB_TECHNICIAN', memberships: [GEN, MIKRO], techDepartment: GEN });
+  assert.equal(ok.passed, true);
+  assert.equal(ok.req.body.department, MIKRO);
+  // A department outside the caller's memberships is still rejected.
+  const forged = await authorize('/api/cep-depo/consume', { itemId: '601002', department: SITO },
+    { role: 'LAB_TECHNICIAN', memberships: [GEN, MIKRO], techDepartment: GEN });
+  assert.equal(forged.passed, false);
+});
+
+test('CEP consumption: shared pool row (Ortak) maps to the caller shared-group department', async () => {
+  const MIKRO = 'Moleküler Mikro';
+  const ok = await authorize('/api/cep-depo/consume', { itemId: '601002', department: 'Ortak' },
+    { role: 'LAB_TECHNICIAN', memberships: [MIKRO, 'Ortak'], techDepartment: MIKRO });
+  assert.equal(ok.passed, true);
+  assert.equal(ok.req.body.department, MIKRO);
+  const sito = await authorize('/api/cep-depo/consume', { itemId: '601002', department: 'Ortak' },
+    { role: 'LAB_TECHNICIAN', memberships: [SITO], techDepartment: SITO });
+  assert.equal(sito.passed, false);
+});

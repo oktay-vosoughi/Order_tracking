@@ -1,5 +1,5 @@
 const { normalizeImportDepartment } = require('./importDepartment.cjs');
-const { samePool, expandDepartments } = require('./sharedStockPool.cjs');
+const { samePool, expandDepartments, poolMembers, SHARED_STOCK_POOLS } = require('./sharedStockPool.cjs');
 
 const fail = (message, error = 'DEPARTMENT_FORBIDDEN', status = 403) => {
   throw { status, error, message };
@@ -153,7 +153,22 @@ function createStockWriteScope({ all, pool, getSetting }) {
       if (path === '/api/cep-depo/consume' || path === '/api/cep-depo/return') {
         const techId = admin && body.labTechnicianId ? body.labTechnicianId : req.user.id;
         const tech = await one('SELECT department FROM users WHERE id = ?', [techId]);
-        adopt(admin && body.department ? body.department : tech.department);
+        // The consume screen names the balance row's department. A multi-department
+        // technician may act for any of their memberships, not only users.department.
+        // A shared CEP pool row (e.g. 'Ortak') is not a real department: act as the
+        // caller's shared-stock-group department; the route maps it back to the pool.
+        let requested = body.department ? String(body.department) : '';
+        if (requested && normalizeImportDepartment(requested) !== requested) {
+          const groupDepartments = (memberships || [tech.department, ...SHARED_STOCK_POOLS.flat()])
+            .filter((d) => d && poolMembers(d).length > 1);
+          requested = groupDepartments[0] || requested;
+        }
+        if (requested && (admin || memberships.includes(requested))) {
+          department = undefined;
+          adopt(requested);
+        } else {
+          adopt(tech.department);
+        }
       } else if (body.labTechnicianId) {
         const tech = await one('SELECT id, department FROM users WHERE id = ?', [body.labTechnicianId]);
         if (linkedPurchase) {
