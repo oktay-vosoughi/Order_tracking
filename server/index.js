@@ -5567,12 +5567,22 @@ app.get('/api/reports/main-depot-outflow', authRequired,
     try {
       const months = 3;
       // ADMIN / SATINAL_LOJISTIK see every department; SATINAL only their own memberships.
-      const scope = expandLotDepartments(await getUserDepartments(req.user.id, req.user.role));
-      if (scope !== null && scope.length === 0) {
-        return res.json({ months, since: null, items: [] });
+      const memberships = await getUserDepartments(req.user.id, req.user.role);
+      const allowedDepartments = memberships === null ? [...CANONICAL_DEPARTMENTS] : memberships;
+      if (allowedDepartments.length === 0) {
+        return res.json({ months, since: null, departments: [], department: null, items: [] });
       }
-      const inScope = (col) => (scope === null ? '' : `AND ${col} IN (${scope.map(() => '?').join(',')})`);
-      const sp = scope === null ? [] : scope;
+      // Optional ?department= narrows the report to one department (must be one the caller may see).
+      const requested = typeof req.query.department === 'string' ? req.query.department.trim() : '';
+      if (requested && !allowedDepartments.includes(requested)) {
+        return res.status(403).json({ error: 'FORBIDDEN_DEPARTMENT', message: 'Bu bölümü görme yetkiniz yok.' });
+      }
+      // Outflow rows carry the exact department; main-warehouse stock is shared inside a pool group.
+      const outDepts = requested ? [requested] : (memberships === null ? null : memberships);
+      const stockDepts = requested ? expandLotDepartments([requested]) : expandLotDepartments(memberships);
+      const scoped = (depts, col) => (depts === null ? '' : `AND ${col} IN (${depts.map(() => '?').join(',')})`);
+      const inScope = (col) => scoped(col === 'l.department' ? stockDepts : outDepts, col);
+      const paramsFor = (col) => (col === 'l.department' ? stockDepts : outDepts) || [];
       const rows = await all(pool, `
         SELECT
           id.id AS itemId, id.code, id.name, id.department, id.packageUnit, id.unit,
@@ -5616,10 +5626,10 @@ app.get('/api/reports/main-depot-outflow', authRequired,
         ) stk ON stk.itemId = id.id
         WHERE id.status = 'ACTIVE'
         ORDER BY totalQty DESC, id.name ASC
-      `, [months, ...sp, months, ...sp, months, ...sp, ...sp]);
+      `, [months, ...paramsFor('d.department'), months, ...paramsFor('c.department'), months, ...paramsFor('u.department'), ...paramsFor('l.department')]);
 
       const items = rows
-        .filter((r) => scope === null || Number(r.totalQty) > 0 || Number(r.currentStock) > 0)
+        .filter((r) => outDepts === null || Number(r.totalQty) > 0 || Number(r.currentStock) > 0)
         .map((r) => ({
         ...r,
         distributedQty: Number(r.distributedQty),
@@ -5629,7 +5639,7 @@ app.get('/api/reports/main-depot-outflow', authRequired,
         monthlyAvg: Math.round((Number(r.totalQty) / months) * 100) / 100,
         currentStock: Number(r.currentStock)
       }));
-      res.json({ months, since: new Date(new Date().setMonth(new Date().getMonth() - months)).toISOString().slice(0, 10), items });
+      res.json({ months, departments: allowedDepartments, department: requested || null, since: new Date(new Date().setMonth(new Date().getMonth() - months)).toISOString().slice(0, 10), items });
     } catch (error) {
       console.error('Failed to build main depot outflow report', error);
       res.status(500).json({ error: 'SERVER_ERROR' });

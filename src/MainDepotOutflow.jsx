@@ -12,17 +12,18 @@ const fmtDate = (value) => {
 
 // Son 3 ayda ana depodan çıkan miktar — her malzeme (kit) için.
 export default function MainDepotOutflow() {
-  const [data, setData] = useState({ items: [], months: 3, since: '' });
+  const [data, setData] = useState({ items: [], months: 3, since: '', departments: [] });
+  const [department, setDepartment] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [search, setSearch] = useState('');
   const [onlyWithOutflow, setOnlyWithOutflow] = useState(true);
 
-  const load = async () => {
+  const load = async (dept = department) => {
     setLoading(true);
     setError(null);
     try {
-      setData(await fetchMainDepotOutflow());
+      setData(await fetchMainDepotOutflow(dept));
     } catch (e) {
       setError(e?.message || 'YÜKLEME HATASI');
     } finally {
@@ -30,14 +31,14 @@ export default function MainDepotOutflow() {
     }
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(department); }, [department]);
 
   const rows = useMemo(() => data.items
     .filter((item) => !onlyWithOutflow || item.totalQty > 0)
     .filter((item) => matchesItemSearch(item, search, [])), [data.items, search, onlyWithOutflow]);
 
   const exportExcel = () => downloadWorkbook([{
-    name: 'Son 3 Ay Çıkış',
+    name: department ? `Son 3 Ay - ${department}`.slice(0, 31) : 'Son 3 Ay Çıkış',
     rows: rows.map((item) => ({
       'Kod': item.code,
       'Malzeme': item.name,
@@ -57,9 +58,15 @@ export default function MainDepotOutflow() {
       <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
         <div>
           <h3 className="text-lg font-bold">Son {data.months} Ay Ana Depo Çıkışı</h3>
-          <p className="text-xs text-gray-500">{data.since ? `${fmtDate(data.since)} – bugün · ` : ''}{rows.length} malzeme · miktarlar koli/paket cinsinden</p>
+          <p className="text-xs text-gray-500">{data.since ? `${fmtDate(data.since)} – bugün · ` : ''}{department ? `${department} · ` : ''}{rows.length} malzeme · miktarlar koli/paket cinsinden</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
+          {data.departments.length > 1 && (
+            <select value={department} onChange={(event) => setDepartment(event.target.value)} className="px-3 py-1.5 border rounded text-sm" aria-label="Bölüm">
+              <option value="">Tüm bölümler</option>
+              {data.departments.map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
+          )}
           <input
             type="search"
             value={search}
@@ -74,7 +81,7 @@ export default function MainDepotOutflow() {
           <button onClick={exportExcel} disabled={!rows.length} className="flex items-center gap-1 px-2 py-1 text-xs border rounded hover:bg-gray-50">
             <Download size={14} /> Excel
           </button>
-          <button onClick={load} disabled={loading} className="flex items-center gap-1 px-2 py-1 text-xs border rounded hover:bg-gray-50">
+          <button onClick={() => load()} disabled={loading} className="flex items-center gap-1 px-2 py-1 text-xs border rounded hover:bg-gray-50">
             <RefreshCw size={14} /> {loading ? 'Yükleniyor…' : 'Yenile'}
           </button>
         </div>

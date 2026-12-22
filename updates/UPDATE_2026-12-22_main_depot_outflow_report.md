@@ -15,6 +15,10 @@ ADMIN, SATINAL ve SATINAL_LOJISTIK için yeni "Son 3 Ay Çıkış" sekmesi: her 
 ADMIN ve SATINAL_LOJISTIK tüm bölümleri görür; SATINAL yalnızca `user_departments` üyelikleri
 (ortak Genetik/Mikro havuzu genişletilerek) kadarını görür.
 
+## Bölüme göre ayrım
+`?department=<bölüm>` ile tek bölüme daraltılır (arayüzde bölüm seçici). Çıkışlar tam bölüm adıyla, ana depo stoğu ortak Genetik/Mikro havuzu
+genişletilerek hesaplanır. Yetkisiz bölüm istenirse 403 `FORBIDDEN_DEPARTMENT`. Yanıt, kullanıcının görebildiği bölüm listesini de döner.
+
 ## Dosyalar
 `server/index.js`, `src/api.js` (`fetchMainDepotOutflow`), `src/MainDepotOutflow.jsx` (yeni), `src/App.jsx` (sekme + menü).
 
