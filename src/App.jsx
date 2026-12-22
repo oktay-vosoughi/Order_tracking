@@ -31,6 +31,7 @@ import BarcodeEnroll from './BarcodeEnroll';
 import CepDepo from './CepDepo';
 import Hareketler from './Hareketler';
 import TenderReceipts from './TenderReceipts';
+import MainDepotOutflow from './MainDepotOutflow';
 import { applyImportDepartment, buildLotImportPayload } from './utils/lotExcelImporter';
 import {
   PURCHASE_STATUS_FILTERS,
@@ -123,9 +124,9 @@ const LabEquipmentTracker = () => {
   const [filterStatus, setFilterStatus] = useState('all');
   const [showAddForm, setShowAddForm] = useState(false);
   const [showRequestForm, setShowRequestForm] = useState(null);
-  const [showReceiveForm, setShowReceiveForm] = useState(null);
   const [justificationPrompt, setJustificationPrompt] = useState(null); // { item, currentStock, idealStock, text }
   const [showDistributeForm, setShowDistributeForm] = useState(null);
+  const [showReceiveForm, setShowReceiveForm] = useState(null);
   // Barkodla Dağıt: status line on the distribution tab + the last scanned
   // box's LOT/SKT and automatic stock-lot match shown inside the modal.
   const [distScanMsg, setDistScanMsg] = useState(null);   // { kind: 'ok'|'err', text }
@@ -1223,9 +1224,6 @@ const LabEquipmentTracker = () => {
     } catch (error) {
       console.error('Purchase request error:', error);
       const code = error?.payload?.error;
-      if (code === 'CEP_DEPO_HAS_STOCK') {
-        alert(
-          `${error.payload.message}\n\nMevcut CEP DEPO bakiyeniz: ` +
       if (code === 'JUSTIFICATION_REQUIRED') {
         setJustificationPrompt({
           item,
@@ -1238,6 +1236,9 @@ const LabEquipmentTracker = () => {
           `${Number(error.payload.remainingPackQty || 0).toFixed(2)} koli / ` +
           `${Number(error.payload.remainingUnitQty || 0).toFixed(2)} birim`
         );
+      if (code === 'CEP_DEPO_HAS_STOCK') {
+        alert(
+          `${error.payload.message}\n\nMevcut CEP DEPO bakiyeniz: ` +
       } else {
         alert('Talep oluşturma hatası: ' + (error?.payload?.message || error?.message || 'Bilinmeyen hata'));
       }
@@ -1969,6 +1970,7 @@ const LabEquipmentTracker = () => {
   const visibleTabOptions = getVisibleTabOptions({
     canViewStock,
     canViewTalep,
+  const canViewOutflowReport = isAdmin || isSatinal || isSatinalLojistik;
     canViewDagit,
     isObserver,
     canManageUsers: canViewUsers,
@@ -1984,6 +1986,7 @@ const LabEquipmentTracker = () => {
 
   const handleStatusCardClick = (key) => {
     if (!key) return;
+  if (canViewOutflowReport) visibleTabOptions.push({ value: 'outflow_3m', label: 'Son 3 Ay Çıkış' });
     setActiveTab('requests');
     setPurchaseQuickView('all');
     setPurchaseStatusFilter((current) => (current === key ? null : key));
@@ -2503,7 +2506,7 @@ const LabEquipmentTracker = () => {
     barcode_receive: 'Barkodla Teslim Al',
     barcode_enroll: 'Barkod Eşleştirme',
     cep_depo: isLabTechnician ? 'Günlük İşlerim' : 'CEP DEPO', hareketler: 'Hareketler', tenders: 'İhale Girişi', users: 'Kullanıcılar', account: 'Hesabım',
-    prices: 'Fiyatlar & Kullanım', iso_forms: 'ISO Formları'
+    prices: 'Fiyatlar & Kullanım', iso_forms: 'ISO Formları', outflow_3m: 'Son 3 Ay Çıkış'
   };
   const userInitials = username.slice(0, 2).toUpperCase() || '??';
   const pendingCount = purchases.filter(p => p.status === 'TALEP_EDILDI').length;
@@ -2620,6 +2623,11 @@ const LabEquipmentTracker = () => {
         {!isLabTechnician && isFeatureOn('cep_depo') && (
           <button className={`nv${activeTab === 'hareketler' ? ' on' : ''}`} onClick={() => navClick('hareketler')}>
             <History size={15} /><span>Hareketler</span>
+        {(isAdmin || isSatinal || isSatinalLojistik) && (
+          <button className={`nv${activeTab === 'outflow_3m' ? ' on' : ''}`} onClick={() => navClick('outflow_3m')}>
+            <BarChart2 size={15} /><span>Son 3 Ay Çıkış</span>
+          </button>
+        )}
           </button>
         )}
         {(isAdmin || isSatinalLojistik) && (
@@ -3395,9 +3403,6 @@ const LabEquipmentTracker = () => {
           </div>
         )}
 
-        {showReceiveForm && (
-          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-            <div className="bg-white rounded-xl w-full max-w-2xl max-h-[95vh] flex flex-col">
         {justificationPrompt && (
           <div className="purchase-modal-backdrop" role="presentation">
             <div className="purchase-modal" role="dialog" aria-modal="true" aria-labelledby="purchase-justification-title">
@@ -3442,6 +3447,9 @@ const LabEquipmentTracker = () => {
               {/* Fixed header/footer: the request summary and Teslim Al button never scroll out of view. */}
               <div className="px-5 pt-4 pb-3 border-b">
                 <h2 className="text-lg font-bold mb-1">Malzeme Teslim Al</h2>
+        {showReceiveForm && (
+          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+            <div className="bg-white rounded-xl w-full max-w-2xl max-h-[95vh] flex flex-col">
                 <p className="text-sm text-gray-600">
                 <strong>{showReceiveForm.itemName}</strong><br/>
                 Talep No: {showReceiveForm.requestNumber}<br/>
@@ -4774,9 +4782,6 @@ const LabEquipmentTracker = () => {
                     <FileText size={18} /> Seçilen {selectedEbysPurchaseIds.length} Talebi Form Yap
                   </button>
                 )}
-                {purchaseQuickView !== 'all' && (
-                  <button type="button" onClick={() => openPurchaseTaskView('all', activeTab)} className="purchase-secondary-action">
-                    Tüm kayıtları göster
                 {activeTab === 'requests' && !isLabTechnician && purchaseQuickView !== 'justified' && (
                   <button type="button" onClick={() => openPurchaseTaskView('justified', 'requests')} className="purchase-secondary-action">
                     <AlertTriangle size={18} /> Gerekçeli talepler ({buyingPurchases.filter((p) => matchesPurchaseQuickView(p, 'justified')).length})
@@ -4785,6 +4790,9 @@ const LabEquipmentTracker = () => {
                   </button>
                 )}
                 <details className="purchase-tools">
+                {purchaseQuickView !== 'all' && (
+                  <button type="button" onClick={() => openPurchaseTaskView('all', activeTab)} className="purchase-secondary-action">
+                    Tüm kayıtları göster
                   <summary>Filtre ve Excel</summary>
                   <div className="purchase-tools-panel">
               <div className="flex flex-col sm:flex-row gap-2 w-full flex-wrap">
@@ -5046,9 +5054,6 @@ const LabEquipmentTracker = () => {
                         <div className="font-medium">{purchase.itemName}</div>
                         <div className="text-xs text-gray-500">{purchase.department}</div>
                         {purchase.urgency === 'urgent' && <span className="text-red-600 font-bold text-xs">ACİL</span>}
-                      </td>
-                      <td className="px-3 py-2">{purchase.requestedQty}</td>
-                      <td className="px-3 py-2">
                         {purchase.stockJustification && (
                           <div className="mt-1 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1">
                             <strong>Gerekçe:</strong> {purchase.stockJustification}
@@ -5058,6 +5063,9 @@ const LabEquipmentTracker = () => {
                         <div>{purchase.requestedBy}</div>
                         <div className="text-xs text-gray-500">{(() => { const d = purchase.requestedAt || purchase.requestDate; const dt = d ? new Date(d) : null; return dt && !isNaN(dt) ? dt.toLocaleDateString('tr-TR') : '-'; })()}</div>
                       </td>
+                      </td>
+                      <td className="px-3 py-2">{purchase.requestedQty}</td>
+                      <td className="px-3 py-2">
                       <td className="px-3 py-2">
                         <span className={`status-pill ${statusBadge.className}`}>{statusBadge.label}</span>
                         {purchase.approvedBy && <div className="text-xs text-gray-500 mt-1">Onaylayan: {purchase.approvedBy}</div>}
@@ -5173,9 +5181,6 @@ const LabEquipmentTracker = () => {
                       </div>
                     </div>
                     {purchase.urgency === 'urgent' && <span className="status-pill bg-red-50 text-red-700 border-red-200">ACİL</span>}
-
-                    {isExpanded && (
-                      <div className="mobile-card-details">
                     {purchase.stockJustification && (
                       <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1">
                         <strong>Gerekçe:</strong> {purchase.stockJustification}
@@ -5185,6 +5190,9 @@ const LabEquipmentTracker = () => {
                         {purchase.approvedBy && <div className="text-xs text-gray-500">Onaylayan: {purchase.approvedBy}</div>}
                         {purchase.orderedBy && <div className="text-xs text-gray-500">Sipariş: {purchase.orderedBy} - {purchase.poNumber}</div>}
                         {purchase.ebysBatchId && <div className="text-xs text-gray-500">Web paketi: {purchase.ebysBatchId}</div>}
+
+                    {isExpanded && (
+                      <div className="mobile-card-details">
                         {purchase.ebysReference && <div className="text-xs font-medium text-indigo-700">Talep No: {purchase.ebysReference}</div>}
                         {batchProgress && purchase.ebysReference && <div className="text-xs text-indigo-600">Paket teslim: {batchProgress.completed}/{batchProgress.total}</div>}
                         {(purchase.status === 'SIPARIS_VERILDI' || purchase.status === 'KISMEN_GELDI' || purchase.status === 'GELDI') && (
@@ -6014,6 +6022,10 @@ const LabEquipmentTracker = () => {
         {activeTab === 'hareketler' && !isLabTechnician && isFeatureOn('cep_depo') && (
           <Hareketler />
         )}
+        {activeTab === 'outflow_3m' && (isAdmin || isSatinal || isSatinalLojistik) && (
+          <MainDepotOutflow />
+        )}
+
 
         {activeTab === 'tenders' && (isAdmin || isSatinalLojistik) && (
           <TenderReceipts items={unifiedStock} onSaved={loadUnifiedData} />

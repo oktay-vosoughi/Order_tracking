@@ -571,6 +571,10 @@ export async function fetchPriceHistory({ itemId, startDate, endDate, supplierFi
   return apiFetch(`/price-history${s ? `?${s}` : ''}`);
 }
 
+export async function fetchMainDepotOutflow() {
+  return apiFetch('/reports/main-depot-outflow');
+}
+
 export async function fetchUsageReport({ itemId, startDate, endDate, department } = {}) {
   const qs = new URLSearchParams();
   if (itemId) qs.set('itemId', itemId);

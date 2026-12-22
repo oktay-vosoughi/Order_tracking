@@ -5552,6 +5552,90 @@ app.get('/api/usage-summary', authRequired, async (req, res) => {
   }
 });
 
+// ============================================================
+// SON 3 AY ANA DEPO ÇIKIŞI — her malzeme (kit) için ana depodan çıkan miktar
+//   Kaynaklar (paket/kit cinsinden, lots üzerinden düşülenler):
+//     1. distributions       → /api/distribute (bölüme veya CEP DEPO'ya yönlendirilen; İPTAL hariç)
+//     2. cep_depo_distributions → /api/cep-depo/distribute ile doğrudan CEP DEPO'ya verilenler
+//        (distributions üzerinden zaten geçenler tekrar sayılmaz)
+//     3. usage_records       → /api/consume (ana depodan doğrudan tüketim)
+//   Sadece ADMIN / SATINAL / SATINAL_LOJISTIK.
+// ============================================================
+app.get('/api/reports/main-depot-outflow', authRequired,
+  requireRole([ROLES.ADMIN, ROLES.SATINAL, ROLES.SATINAL_LOJISTIK]),
+  async (req, res) => {
+    try {
+      const months = 3;
+      // ADMIN / SATINAL_LOJISTIK see every department; SATINAL only their own memberships.
+      const scope = expandLotDepartments(await getUserDepartments(req.user.id, req.user.role));
+      if (scope !== null && scope.length === 0) {
+        return res.json({ months, since: null, items: [] });
+      }
+      const inScope = (col) => (scope === null ? '' : `AND ${col} IN (${scope.map(() => '?').join(',')})`);
+      const sp = scope === null ? [] : scope;
+      const rows = await all(pool, `
+        SELECT
+          id.id AS itemId, id.code, id.name, id.department, id.packageUnit, id.unit,
+          COALESCE(dist.qty, 0) AS distributedQty,
+          COALESCE(cep.qty, 0) AS cepDirectQty,
+          COALESCE(cons.qty, 0) AS consumedQty,
+          COALESCE(dist.qty, 0) + COALESCE(cep.qty, 0) + COALESCE(cons.qty, 0) AS totalQty,
+          NULLIF(GREATEST(COALESCE(dist.lastAt, '1000-01-01'), COALESCE(cep.lastAt, '1000-01-01'), COALESCE(cons.lastAt, '1000-01-01')), '1000-01-01') AS lastOutAt,
+          COALESCE(stk.available, 0) AS currentStock,
+          id.ideal_stock, id.minStock
+        FROM item_definitions id
+        LEFT JOIN (
+          SELECT d.itemId, SUM(d.quantity) AS qty, MAX(d.distributedDate) AS lastAt
+          FROM distributions d
+          WHERE d.status <> 'CANCELLED' AND d.distributedDate >= DATE_SUB(CURDATE(), INTERVAL ? MONTH) ${inScope('d.department')}
+          GROUP BY d.itemId
+        ) dist ON dist.itemId = id.id
+        LEFT JOIN (
+          SELECT c.itemId, SUM(c.packQty) AS qty, MAX(c.distributedAt) AS lastAt
+          FROM cep_depo_distributions c
+          WHERE c.distributedAt >= DATE_SUB(CURDATE(), INTERVAL ? MONTH) ${inScope('c.department')}
+            AND NOT EXISTS (
+              SELECT 1 FROM distributions d
+              WHERE d.itemId = c.itemId
+                AND d.purpose LIKE '%[CEP DEPO]%'
+                AND d.distributedBy = c.distributedBy
+                AND d.quantity = c.packQty
+                AND ABS(TIMESTAMPDIFF(SECOND, d.distributedDate, c.distributedAt)) <= 10
+            )
+          GROUP BY c.itemId
+        ) cep ON cep.itemId = id.id
+        LEFT JOIN (
+          SELECT u.itemId, SUM(u.quantityUsed) AS qty, MAX(u.usedAt) AS lastAt
+          FROM usage_records u
+          WHERE u.usedAt >= DATE_SUB(CURDATE(), INTERVAL ? MONTH) ${inScope('u.department')}
+          GROUP BY u.itemId
+        ) cons ON cons.itemId = id.id
+        LEFT JOIN (
+          SELECT l.itemId, SUM(CASE WHEN l.status = 'ACTIVE' AND l.currentQuantity > 0 AND (l.expiryDate IS NULL OR l.expiryDate >= CURDATE()) THEN l.currentQuantity ELSE 0 END) AS available
+          FROM lots l WHERE 1 = 1 ${inScope('l.department')} GROUP BY l.itemId
+        ) stk ON stk.itemId = id.id
+        WHERE id.status = 'ACTIVE'
+        ORDER BY totalQty DESC, id.name ASC
+      `, [months, ...sp, months, ...sp, months, ...sp, ...sp]);
+
+      const items = rows
+        .filter((r) => scope === null || Number(r.totalQty) > 0 || Number(r.currentStock) > 0)
+        .map((r) => ({
+        ...r,
+        distributedQty: Number(r.distributedQty),
+        cepDirectQty: Number(r.cepDirectQty),
+        consumedQty: Number(r.consumedQty),
+        totalQty: Number(r.totalQty),
+        monthlyAvg: Math.round((Number(r.totalQty) / months) * 100) / 100,
+        currentStock: Number(r.currentStock)
+      }));
+      res.json({ months, since: new Date(new Date().setMonth(new Date().getMonth() - months)).toISOString().slice(0, 10), items });
+    } catch (error) {
+      console.error('Failed to build main depot outflow report', error);
+      res.status(500).json({ error: 'SERVER_ERROR' });
+    }
+  });
+
 // Serve frontend build in production
 const distPath = path.join(__dirname, '..', 'dist');
 app.use(express.static(distPath));
