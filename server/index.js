@@ -5362,7 +5362,14 @@ app.get('/api/lab-technicians', authRequired, async (_req, res) => {
   try {
     const users = await all(pool,
       "SELECT id, username, department FROM users WHERE role = 'LAB_TECHNICIAN' ORDER BY username");
-    res.json({ users });
+    // Memberships (a technician may belong to several departments) so request forms can match the recipient.
+    const memberRows = await all(pool, 'SELECT userId, department FROM user_departments');
+    const byUser = new Map();
+    for (const row of memberRows) {
+      if (!byUser.has(row.userId)) byUser.set(row.userId, []);
+      byUser.get(row.userId).push(row.department);
+    }
+    res.json({ users: users.map((u) => ({ ...u, departments: byUser.get(u.id) || [] })) });
   } catch (error) {
     console.error('Failed to list lab technicians', error);
     res.status(500).json({ error: 'SERVER_ERROR' });

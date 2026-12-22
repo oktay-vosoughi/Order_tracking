@@ -124,6 +124,7 @@ const LabEquipmentTracker = () => {
   const [filterStatus, setFilterStatus] = useState('all');
   const [showAddForm, setShowAddForm] = useState(false);
   const [showRequestForm, setShowRequestForm] = useState(null);
+  const [requestMode, setRequestMode] = useState('purchase'); // 'purchase' = Satın Alma Talebi, 'depot_exit' = Depo Çıkış Talebi
   const [justificationPrompt, setJustificationPrompt] = useState(null); // { item, currentStock, idealStock, text }
   const [showReceiveForm, setShowReceiveForm] = useState(null);
   const [showDistributeForm, setShowDistributeForm] = useState(null);
@@ -1151,10 +1152,12 @@ const LabEquipmentTracker = () => {
     quantity: 0,
     notes: '',
     urgency: 'normal',
-    department: ''
+    department: '',
+    requestedFor: ''
   });
 
-  const openPurchaseRequestForm = (item) => {
+  const openPurchaseRequestForm = (item, mode = 'purchase') => {
+    setRequestMode(mode);
     const itemDepartments = Array.isArray(item?.departments) ? item.departments : [];
     // If a department filter is active on the stock page, buy for that department.
     const preferredDepartment = stockDepartmentFilter && (itemDepartments.includes(stockDepartmentFilter) || item?.department === stockDepartmentFilter)
@@ -1166,7 +1169,8 @@ const LabEquipmentTracker = () => {
       quantity: '',
       notes: '',
       urgency: 'normal',
-      department: preferredDepartment
+      department: preferredDepartment,
+      requestedFor: ''
     });
     setShowPurchaseItemPicker(false);
     setPurchaseItemSearch('');
@@ -1180,6 +1184,29 @@ const LabEquipmentTracker = () => {
     }
     
     try {
+      if (!isLabTechnician && requestMode === 'depot_exit') {
+        // Depo Çıkış Talebi: filed by ADMIN/SATINAL for a lab technician; goes through the CEP DEPO flow.
+        if (!requestForm.requestedFor) {
+          alert('Lütfen malzemeyi teslim alacak lab teknisyenini seçin');
+          return;
+        }
+        const created = await createPurchaseRequestForLabTech({
+          itemId: item.id,
+          itemCode: item.code,
+          itemName: item.name,
+          department: requestForm.department,
+          requestedQty: parseInt(requestForm.quantity),
+          requestedFor: requestForm.requestedFor,
+          overrideReason: (requestForm.notes || '').trim() || 'Satın alma tarafından depo çıkış talebi',
+          notes: requestForm.notes,
+          urgency: requestForm.urgency
+        });
+        await loadAllActionData();
+        setShowRequestForm(null);
+        setRequestForm({ quantity: 0, notes: '', urgency: 'normal', department: '', requestedFor: '' });
+        alert('Depo çıkış talebi oluşturuldu. Talep No: ' + (created?.purchase?.requestNumber || '') + '\nDağıtım için CEP DEPO / Dağıtım ekranına düştü.');
+        return;
+      }
       if (isLabTechnician) {
         // Lab technicians: route to CEP DEPO request flow, not Satın Al/Lojistik
         await createPurchaseRequestForLabTech({
@@ -1954,7 +1981,8 @@ const LabEquipmentTracker = () => {
     setActiveTab(tab);
   };
 
-  const openPurchaseItemPicker = () => {
+  const openPurchaseItemPicker = (mode = 'purchase') => {
+    setRequestMode(mode === 'depot_exit' ? 'depot_exit' : 'purchase');
     setPurchaseItemSearch('');
     setShowPurchaseItemPicker(true);
   };
@@ -3294,8 +3322,8 @@ const LabEquipmentTracker = () => {
             <div className="purchase-modal purchase-picker-modal" role="dialog" aria-modal="true" aria-labelledby="purchase-picker-title">
               <div className="purchase-modal-heading">
                 <div>
-                  <p className="purchase-step-label">Yeni talep · 1 / 2</p>
-                  <h2 id="purchase-picker-title">Hangi malzemeyi alacağız?</h2>
+                  <p className="purchase-step-label">{requestMode === 'depot_exit' ? 'Depo çıkış talebi' : 'Satın alma talebi'} · 1 / 2</p>
+                  <h2 id="purchase-picker-title">{requestMode === 'depot_exit' ? 'Depodan hangi malzeme çıkacak?' : 'Hangi malzemeyi alacağız?'}</h2>
                   <p>Adını, kodunu, katalog numarasını veya barkodunu yazın.</p>
                 </div>
                 <button type="button" className="purchase-modal-close" onClick={() => setShowPurchaseItemPicker(false)} aria-label="Kapat"><X size={20} /></button>
@@ -3312,7 +3340,7 @@ const LabEquipmentTracker = () => {
               </label>
               <div className="purchase-picker-results">
                 {purchasePickerItems.map((item) => (
-                  <button key={item.id} type="button" className="purchase-picker-item" onClick={() => openPurchaseRequestForm(item)}>
+                  <button key={item.id} type="button" className="purchase-picker-item" onClick={() => openPurchaseRequestForm(item, requestMode)}>
                     <span>
                       <strong>{item.name}</strong>
                       <small>{item.code}{item.department ? ` · ${item.department}` : ''}</small>
@@ -3336,9 +3364,11 @@ const LabEquipmentTracker = () => {
             <div className="purchase-modal" role="dialog" aria-modal="true" aria-labelledby="purchase-request-title">
               <div className="purchase-modal-heading">
                 <div>
-                  <p className="purchase-step-label">Yeni talep · 2 / 2</p>
+                  <p className="purchase-step-label">{!isLabTechnician && requestMode === 'depot_exit' ? 'Depo çıkış talebi' : 'Satın alma talebi'} · 2 / 2</p>
                   <h2 id="purchase-request-title">Miktarı ve bölümü yazın</h2>
-                  <p>Kaydettikten sonra talep EBYS hazırlama listesine gelir.</p>
+                  <p>{!isLabTechnician && requestMode === 'depot_exit'
+                    ? 'Satın alma yapılmaz: malzeme ana depodan seçilen teknisyenin bölümüne dağıtılır.'
+                    : 'Kaydettikten sonra talep EBYS hazırlama listesine gelir.'}</p>
                 </div>
                 <button type="button" className="purchase-modal-close" onClick={() => setShowRequestForm(null)} aria-label="Kapat"><X size={20} /></button>
               </div>
@@ -3351,7 +3381,7 @@ const LabEquipmentTracker = () => {
 
               <div className="purchase-request-form">
                 <label>
-                  <span>1. Kaç {showRequestForm.packageUnit || showRequestForm.unit || 'adet'} alınacak? *</span>
+                  <span>1. Kaç {showRequestForm.packageUnit || showRequestForm.unit || 'adet'} {!isLabTechnician && requestMode === 'depot_exit' ? 'çıkacak' : 'alınacak'}? *</span>
                   <input
                     type="number"
                     min="1"
@@ -3375,6 +3405,17 @@ const LabEquipmentTracker = () => {
                     ))}
                   </select>
                 </label>
+                {!isLabTechnician && requestMode === 'depot_exit' && (
+                  <label>
+                    <span>Teslim alacak lab teknisyeni *</span>
+                    <select value={requestForm.requestedFor} onChange={(event) => setRequestForm({ ...requestForm, requestedFor: event.target.value })}>
+                      <option value="">Teknisyen seçin</option>
+                      {labTechs
+                        .filter((tech) => !requestForm.department || (tech.departments || [tech.department]).includes(requestForm.department))
+                        .map((tech) => <option key={tech.id} value={tech.username}>{tech.username}{tech.department ? ` — ${tech.department}` : ''}</option>)}
+                    </select>
+                  </label>
+                )}
                 <fieldset>
                   <legend>3. Acil mi?</legend>
                   <div className="purchase-urgency-options">
@@ -3396,7 +3437,7 @@ const LabEquipmentTracker = () => {
                   disabled={!Number(requestForm.quantity) || Number(requestForm.quantity) <= 0}
                   onClick={() => handleCreatePurchaseRequest(showRequestForm)}
                 >
-                  <CheckCircle size={18} /> Talebi Oluştur
+                  <CheckCircle size={18} /> {!isLabTechnician && requestMode === 'depot_exit' ? 'Depo Çıkış Talebini Oluştur' : 'Talebi Oluştur'}
                 </button>
               </div>
             </div>
@@ -4098,7 +4139,10 @@ const LabEquipmentTracker = () => {
 
                         <div className="flex flex-wrap gap-2 pt-2">
                           {canCreateStockRequest && (
-                            <button onClick={() => openPurchaseRequestForm(item)} className="status-action status-action--order">Talep</button>
+                            <button onClick={() => openPurchaseRequestForm(item)} className="status-action status-action--order">{isLabTechnician ? 'Talep' : 'Satın Alma Talebi'}</button>
+                          )}
+                          {canCreateStockRequest && (isAdmin || isSatinal) && (
+                            <button onClick={() => openPurchaseRequestForm(item, 'depot_exit')} className="status-action status-action--receive">Depo Çıkış Talebi</button>
                           )}
                           {canDistribute && (
                             <button
@@ -4313,7 +4357,10 @@ const LabEquipmentTracker = () => {
                         <td className="px-3 py-2">
                           <div className="flex gap-1 flex-wrap">
                             {canCreateStockRequest && (
-                              <button onClick={() => openPurchaseRequestForm(item)} className="px-2 py-1 bg-indigo-600 text-white rounded text-xs">Talep</button>
+                              <button onClick={() => openPurchaseRequestForm(item)} className="px-2 py-1 bg-indigo-600 text-white rounded text-xs">{isLabTechnician ? 'Talep' : 'Satın Alma Talebi'}</button>
+                            )}
+                            {canCreateStockRequest && (isAdmin || isSatinal) && (
+                              <button onClick={() => openPurchaseRequestForm(item, 'depot_exit')} className="px-2 py-1 bg-teal-600 text-white rounded text-xs">Depo Çıkış Talebi</button>
                             )}
                             {canDistribute && (() => {
                               const pendingCount = (pendingCepRequestsByItem[item.id] || []).length;
@@ -4678,9 +4725,13 @@ const LabEquipmentTracker = () => {
 
                 {isSatinal ? (
                   <div className="purchase-task-grid">
-                    <button type="button" className="purchase-task-button is-primary" onClick={openPurchaseItemPicker}>
+                    <button type="button" className="purchase-task-button is-primary" onClick={() => openPurchaseItemPicker()}>
                       <span className="purchase-task-icon"><Plus size={20} /></span>
-                      <span><strong>Yeni Talep Aç</strong><small>Malzemeyi seç, miktarı yaz</small></span>
+                      <span><strong>Satın Alma Talebi Aç</strong><small>Tedarikçiden yeni sipariş için</small></span>
+                    </button>
+                    <button type="button" className="purchase-task-button" onClick={() => openPurchaseItemPicker('depot_exit')}>
+                      <span className="purchase-task-icon"><Package size={20} /></span>
+                      <span><strong>Depo Çıkış Talebi Aç</strong><small>Ana depodaki malzemeyi bölüme ver</small></span>
                     </button>
                     <button
                       type="button"
@@ -4739,7 +4790,8 @@ const LabEquipmentTracker = () => {
                     <details className="purchase-secondary-tasks">
                       <summary>Diğer işlemler</summary>
                       <div aria-label="Daha az kullanılan satın alma işlemleri">
-                        <button type="button" onClick={openPurchaseItemPicker}><Plus size={15} /> Yeni talep</button>
+                        <button type="button" onClick={() => openPurchaseItemPicker()}><Plus size={15} /> Satın alma talebi</button>
+                        <button type="button" onClick={() => openPurchaseItemPicker('depot_exit')}><Package size={15} /> Depo çıkış talebi</button>
                         <button type="button" onClick={() => openPurchaseTaskView('ebys_prepare')}><FileText size={15} /> EBYS formu hazırla <b>{purchaseTaskCounts.ebysPrepare}</b></button>
                         <button type="button" onClick={() => openPurchaseTaskView('all')}><ClipboardCheck size={15} /> Tüm kayıtlar</button>
                       </div>
