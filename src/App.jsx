@@ -124,6 +124,7 @@ const LabEquipmentTracker = () => {
   const [showAddForm, setShowAddForm] = useState(false);
   const [showRequestForm, setShowRequestForm] = useState(null);
   const [showReceiveForm, setShowReceiveForm] = useState(null);
+  const [justificationPrompt, setJustificationPrompt] = useState(null); // { item, currentStock, idealStock, text }
   const [showDistributeForm, setShowDistributeForm] = useState(null);
   // Barkodla Dağıt: status line on the distribution tab + the last scanned
   // box's LOT/SKT and automatic stock-lot match shown inside the modal.
@@ -1171,7 +1172,7 @@ const LabEquipmentTracker = () => {
     setShowRequestForm(item);
   };
   
-  const handleCreatePurchaseRequest = async (item) => {
+  const handleCreatePurchaseRequest = async (item, stockJustification = '') => {
     if (!requestForm.quantity || requestForm.quantity <= 0) {
       alert('Lütfen geçerli bir miktar girin');
       return;
@@ -1203,7 +1204,8 @@ const LabEquipmentTracker = () => {
           requestedQty: parseInt(requestForm.quantity),
           notes: requestForm.notes,
           urgency: requestForm.urgency,
-          supplierName: item.supplier || ''
+          supplierName: item.supplier || '',
+          stockJustification
         });
         
         // Reload purchases from database
@@ -1213,6 +1215,7 @@ const LabEquipmentTracker = () => {
         setRequestForm({ quantity: 0, notes: '', urgency: 'normal', department: '' });
         setPurchaseQuickView('ebys_prepare');
         setPurchaseStatusFilter(null);
+        setJustificationPrompt(null);
         setSelectedEbysPurchaseIds([result.purchase.id]);
         setActiveTab('requests');
         alert('Talep oluşturuldu ve EBYS formu için seçildi. Talep No: ' + result.purchase.requestNumber);
@@ -1223,6 +1226,15 @@ const LabEquipmentTracker = () => {
       if (code === 'CEP_DEPO_HAS_STOCK') {
         alert(
           `${error.payload.message}\n\nMevcut CEP DEPO bakiyeniz: ` +
+      if (code === 'JUSTIFICATION_REQUIRED') {
+        setJustificationPrompt({
+          item,
+          currentStock: error.payload.currentStock,
+          idealStock: error.payload.idealStock,
+          text: stockJustification || ''
+        });
+        return;
+      }
           `${Number(error.payload.remainingPackQty || 0).toFixed(2)} koli / ` +
           `${Number(error.payload.remainingUnitQty || 0).toFixed(2)} birim`
         );
@@ -3386,6 +3398,47 @@ const LabEquipmentTracker = () => {
         {showReceiveForm && (
           <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
             <div className="bg-white rounded-xl w-full max-w-2xl max-h-[95vh] flex flex-col">
+        {justificationPrompt && (
+          <div className="purchase-modal-backdrop" role="presentation">
+            <div className="purchase-modal" role="dialog" aria-modal="true" aria-labelledby="purchase-justification-title">
+              <div className="purchase-modal-heading">
+                <div>
+                  <p className="purchase-step-label">Gerekçe zorunlu</p>
+                  <h2 id="purchase-justification-title">Stok ideal seviyenin altında değil</h2>
+                  <p>
+                    <strong>{justificationPrompt.item.name}</strong> için güncel stok {Number(justificationPrompt.currentStock)}, ideal stok {Number(justificationPrompt.idealStock)}.
+                    Yine de talep açmak için nedenini yazın.
+                  </p>
+                </div>
+                <button type="button" className="purchase-modal-close" onClick={() => setJustificationPrompt(null)} aria-label="Kapat"><X size={20} /></button>
+              </div>
+              <div className="purchase-request-form">
+                <label>
+                  <span>Talep gerekçesi *</span>
+                  <textarea
+                    autoFocus
+                    rows="4"
+                    value={justificationPrompt.text}
+                    onChange={(event) => setJustificationPrompt({ ...justificationPrompt, text: event.target.value })}
+                    placeholder="Örn. yeni proje başlıyor, tüketim arttı, SKT yakın lotlar kullanılamıyor"
+                  />
+                </label>
+              </div>
+              <div className="purchase-modal-actions">
+                <button type="button" className="purchase-secondary-action" onClick={() => setJustificationPrompt(null)}>Vazgeç</button>
+                <button
+                  type="button"
+                  className="purchase-primary-action"
+                  disabled={!justificationPrompt.text.trim()}
+                  onClick={() => handleCreatePurchaseRequest(justificationPrompt.item, justificationPrompt.text.trim())}
+                >
+                  <CheckCircle size={18} /> Gerekçeyle Talebi Oluştur
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
               {/* Fixed header/footer: the request summary and Teslim Al button never scroll out of view. */}
               <div className="px-5 pt-4 pb-3 border-b">
                 <h2 className="text-lg font-bold mb-1">Malzeme Teslim Al</h2>
@@ -4698,6 +4751,7 @@ const LabEquipmentTracker = () => {
                     : activeTab === 'orders' ? 'Açık siparişler' : 'Tüm satın alma kayıtları'}
                 </h3>
                 <p>{purchaseQuickView === 'ebys_approval'
+                    : purchaseQuickView === 'justified' ? 'Gerekçeli talepler (stok ideal seviyenin altında değilken açılanlar)'
                   ? `${displayedEbysBatches.length} paket · ${displayedPurchases.length} kalem gösteriliyor`
                   : purchaseQuickView === 'all' && displayedEbysBatches.length > 0
                     ? `${displayedPurchases.length} kayıt · ${displayedEbysBatches.length} EBYS paketi`
@@ -4723,6 +4777,11 @@ const LabEquipmentTracker = () => {
                 {purchaseQuickView !== 'all' && (
                   <button type="button" onClick={() => openPurchaseTaskView('all', activeTab)} className="purchase-secondary-action">
                     Tüm kayıtları göster
+                {activeTab === 'requests' && !isLabTechnician && purchaseQuickView !== 'justified' && (
+                  <button type="button" onClick={() => openPurchaseTaskView('justified', 'requests')} className="purchase-secondary-action">
+                    <AlertTriangle size={18} /> Gerekçeli talepler ({buyingPurchases.filter((p) => matchesPurchaseQuickView(p, 'justified')).length})
+                  </button>
+                )}
                   </button>
                 )}
                 <details className="purchase-tools">
@@ -4990,6 +5049,12 @@ const LabEquipmentTracker = () => {
                       </td>
                       <td className="px-3 py-2">{purchase.requestedQty}</td>
                       <td className="px-3 py-2">
+                        {purchase.stockJustification && (
+                          <div className="mt-1 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+                            <strong>Gerekçe:</strong> {purchase.stockJustification}
+                            {purchase.stockAtRequest != null && <div className="text-amber-700">Talep anı stok: {Number(purchase.stockAtRequest)} · İdeal: {Number(purchase.idealAtRequest)}</div>}
+                          </div>
+                        )}
                         <div>{purchase.requestedBy}</div>
                         <div className="text-xs text-gray-500">{(() => { const d = purchase.requestedAt || purchase.requestDate; const dt = d ? new Date(d) : null; return dt && !isNaN(dt) ? dt.toLocaleDateString('tr-TR') : '-'; })()}</div>
                       </td>
@@ -5111,6 +5176,12 @@ const LabEquipmentTracker = () => {
 
                     {isExpanded && (
                       <div className="mobile-card-details">
+                    {purchase.stockJustification && (
+                      <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+                        <strong>Gerekçe:</strong> {purchase.stockJustification}
+                        {purchase.stockAtRequest != null && <div className="text-amber-700">Talep anı stok: {Number(purchase.stockAtRequest)} · İdeal: {Number(purchase.idealAtRequest)}</div>}
+                      </div>
+                    )}
                         {purchase.approvedBy && <div className="text-xs text-gray-500">Onaylayan: {purchase.approvedBy}</div>}
                         {purchase.orderedBy && <div className="text-xs text-gray-500">Sipariş: {purchase.orderedBy} - {purchase.poNumber}</div>}
                         {purchase.ebysBatchId && <div className="text-xs text-gray-500">Web paketi: {purchase.ebysBatchId}</div>}

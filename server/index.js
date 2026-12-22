@@ -13,7 +13,7 @@ const { validateLotSplit } = require('./lotSplit.cjs');
 const { isBypassRole, buildItemDepartmentFilter, buildDeptInClause, buildStockDepartmentFilter } = require('./departmentScope.cjs');
 const { resolveDepoGroup, buildLotPoolFilter } = require('./depoGroup.cjs');
 const { samePool, poolMembers, expandDepartments } = require('./sharedStockPool.cjs');
-const { assertOwnPendingCepRequest, buildDepartmentPurchaseFilter } = require('./purchaseRequestPolicy.cjs');
+const { assertOwnPendingCepRequest, buildDepartmentPurchaseFilter, evaluateStockJustification } = require('./purchaseRequestPolicy.cjs');
 const { assertApprovableEbysBatch, resolveEbysExportBatchId, resolveEbysRedownloadReference } = require('./ebysBatchPolicy.cjs');
 const { buildMedipolTalepNo, populateMedipolWorkbook } = require('./ebysWorkbook.cjs');
 const { assertReturnLot, assertConsumableLot } = require('./stockPolicy.cjs');
@@ -2893,7 +2893,7 @@ app.post('/api/purchases', authRequired, stockWriteScope, async (req, res) => {
   const {
     itemId, itemCode, itemName, department,
     requestedQty, notes, urgency, supplierName,
-    requestedFor, overrideReason, isCepDepoRequest
+    requestedFor, overrideReason, isCepDepoRequest, stockJustification
   } = req.body || {};
 
   if (!itemId || !requestedQty || requestedQty <= 0) {
@@ -2984,6 +2984,34 @@ app.post('/api/purchases', authRequired, stockWriteScope, async (req, res) => {
 
     const cepFlag = (effectiveLabTechUsername || isLabTech || isCepDepoRequest) ? 1 : 0;
 
+    // Satın alma talebi (CEP DEPO dışı): bölümün güncel stoğu ideal stoğun altında değilse
+    // zorunlu gerekçe istenir. Stok/ideal değerleri talep anında kayda işlenir.
+    let justification = null;
+    let stockAtRequest = null;
+    let idealAtRequest = null;
+    if (!cepFlag) {
+      const poolFilter = buildLotPoolFilter(resolveDepoGroup(effectiveRequestDepartment), 'l');
+      const [stockRow] = await all(pool, `
+        SELECT COALESCE(SUM(CASE WHEN l.status = 'ACTIVE' AND l.currentQuantity > 0 AND (l.expiryDate IS NULL OR l.expiryDate >= CURDATE()) THEN l.currentQuantity ELSE 0 END), 0) AS available
+        FROM lots l WHERE l.itemId = ? ${poolFilter.clause}
+      `, [itemId, ...poolFilter.params]);
+      const [defRow] = await all(pool, 'SELECT ideal_stock, minStock FROM item_definitions WHERE id = ?', [itemId]);
+      const check = evaluateStockJustification({ available: stockRow?.available, idealStock: defRow?.ideal_stock, minStock: defRow?.minStock });
+      stockAtRequest = check.stock;
+      idealAtRequest = check.target;
+      if (check.required) {
+        justification = String(stockJustification || '').trim();
+        if (!justification) {
+          return res.status(409).json({
+            error: 'JUSTIFICATION_REQUIRED',
+            message: `Güncel stok (${check.stock}) ideal stoğun (${check.target}) altında değil. Talep için gerekçe yazmalısınız.`,
+            currentStock: check.stock,
+            idealStock: check.target
+          });
+        }
+      }
+    }
+
     const purchaseId = generateId();
     const requestNumber = 'REQ-' + Date.now().toString().slice(-6);
 
@@ -2992,15 +3020,17 @@ app.post('/api/purchases', authRequired, stockWriteScope, async (req, res) => {
         INSERT INTO purchases (
           id, requestNumber, itemId, itemCode, itemName, department,
           requestedQty, requestedBy, requestedFor, overrideReason, isCepDepoRequest,
+          stockJustification, stockAtRequest, idealAtRequest,
           requestedAt, requestDate,
           status, supplierName, orderedQty, notes, urgency
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), CURDATE(), 'TALEP_EDILDI', ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), CURDATE(), 'TALEP_EDILDI', ?, ?, ?, ?)
       `, [
         purchaseId, requestNumber, itemId, itemCode || '', itemName || '', effectiveRequestDepartment,
         requestedQty, requesterUsername,
         effectiveLabTechUsername || null,
         usedOverride ? String(overrideReason).trim() : null,
         cepFlag,
+        justification, stockAtRequest, idealAtRequest,
         supplierName || '', requestedQty, notes || '', urgency || 'normal'
       ]);
 
@@ -4415,6 +4445,9 @@ const ensureCepDepoTables = async () => {
   try {
     await ensureColumn('purchases', 'requestedFor', '`requestedFor` VARCHAR(100) NULL');
     await ensureColumn('purchases', 'overrideReason', '`overrideReason` TEXT NULL');
+    await ensureColumn('purchases', 'stockJustification', '`stockJustification` TEXT NULL');
+    await ensureColumn('purchases', 'stockAtRequest', '`stockAtRequest` DECIMAL(12,2) NULL');
+    await ensureColumn('purchases', 'idealAtRequest', '`idealAtRequest` DECIMAL(12,2) NULL');
     await ensureColumn('purchases', 'isCepDepoRequest', '`isCepDepoRequest` TINYINT(1) NOT NULL DEFAULT 0');
   } catch (e) { console.warn('[ensureCepDepo] purchases ALTER skipped:', e?.code || e?.message); }
 

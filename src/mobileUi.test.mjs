@@ -152,3 +152,9 @@ test('limits lot previews for expanded mobile cards', () => {
   assert.equal(getHiddenLotCount(lots, 2), 2);
   assert.equal(getHiddenLotCount(lots, 8), 0);
 });
+
+test('justified quick view keeps only requests with a stock justification', () => {
+  assert.equal(matchesPurchaseQuickView({ stockJustification: 'Yeni proje' }, 'justified'), true);
+  assert.equal(matchesPurchaseQuickView({ stockJustification: '  ' }, 'justified'), false);
+  assert.equal(matchesPurchaseQuickView({}, 'justified'), false);
+});

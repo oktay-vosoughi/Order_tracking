@@ -34,4 +34,15 @@ function buildDepartmentPurchaseFilter(departments, alias = 'p') {
   };
 }
 
-module.exports = { assertOwnPendingCepRequest, buildDepartmentPurchaseFilter };
+// A purchase request is "normal" only when the department's usable stock is below its
+// purchase level (ideal stock, falling back to min stock) or completely out. Asking to buy
+// while stock is still at/above that level needs a written reason.
+function evaluateStockJustification({ available, idealStock, minStock }) {
+  const toNum = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+  const stock = toNum(available) ?? 0;
+  const target = toNum(idealStock) ?? toNum(minStock) ?? 0;
+  const required = stock > 0 && stock >= target;
+  return { required, stock, target };
+}
+
+module.exports = { assertOwnPendingCepRequest, buildDepartmentPurchaseFilter, evaluateStockJustification };

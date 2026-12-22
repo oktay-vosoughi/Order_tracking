@@ -110,6 +110,7 @@ export function matchesPurchaseQuickView(purchase, quickView = 'all') {
   if (quickView === 'ebys_approval') return purchase.status === 'TALEP_EDILDI' && !!purchase.ebysBatchId;
   if (quickView === 'receiving') return ['SIPARIS_VERILDI', 'KISMI_TESLIM', 'KISMEN_GELDI'].includes(purchase.status);
   if (quickView === 'completed') return ['TESLIM_ALINDI', 'GELDI'].includes(purchase.status);
+  if (quickView === 'justified') return !!String(purchase.stockJustification || '').trim();
   return true;
 }
 
