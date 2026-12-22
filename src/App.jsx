@@ -30,8 +30,8 @@ import BarcodeReceive from './BarcodeReceive';
 import BarcodeEnroll from './BarcodeEnroll';
 import CepDepo from './CepDepo';
 import Hareketler from './Hareketler';
-import TenderReceipts from './TenderReceipts';
 import MainDepotOutflow from './MainDepotOutflow';
+import TenderReceipts from './TenderReceipts';
 import { applyImportDepartment, buildLotImportPayload } from './utils/lotExcelImporter';
 import {
   PURCHASE_STATUS_FILTERS,
@@ -125,8 +125,8 @@ const LabEquipmentTracker = () => {
   const [showAddForm, setShowAddForm] = useState(false);
   const [showRequestForm, setShowRequestForm] = useState(null);
   const [justificationPrompt, setJustificationPrompt] = useState(null); // { item, currentStock, idealStock, text }
-  const [showDistributeForm, setShowDistributeForm] = useState(null);
   const [showReceiveForm, setShowReceiveForm] = useState(null);
+  const [showDistributeForm, setShowDistributeForm] = useState(null);
   // Barkodla Dağıt: status line on the distribution tab + the last scanned
   // box's LOT/SKT and automatic stock-lot match shown inside the modal.
   const [distScanMsg, setDistScanMsg] = useState(null);   // { kind: 'ok'|'err', text }
@@ -1213,10 +1213,10 @@ const LabEquipmentTracker = () => {
         await loadAllActionData();
         
         setShowRequestForm(null);
+        setJustificationPrompt(null);
         setRequestForm({ quantity: 0, notes: '', urgency: 'normal', department: '' });
         setPurchaseQuickView('ebys_prepare');
         setPurchaseStatusFilter(null);
-        setJustificationPrompt(null);
         setSelectedEbysPurchaseIds([result.purchase.id]);
         setActiveTab('requests');
         alert('Talep oluşturuldu ve EBYS formu için seçildi. Talep No: ' + result.purchase.requestNumber);
@@ -1233,12 +1233,12 @@ const LabEquipmentTracker = () => {
         });
         return;
       }
-          `${Number(error.payload.remainingPackQty || 0).toFixed(2)} koli / ` +
-          `${Number(error.payload.remainingUnitQty || 0).toFixed(2)} birim`
-        );
       if (code === 'CEP_DEPO_HAS_STOCK') {
         alert(
           `${error.payload.message}\n\nMevcut CEP DEPO bakiyeniz: ` +
+          `${Number(error.payload.remainingPackQty || 0).toFixed(2)} koli / ` +
+          `${Number(error.payload.remainingUnitQty || 0).toFixed(2)} birim`
+        );
       } else {
         alert('Talep oluşturma hatası: ' + (error?.payload?.message || error?.message || 'Bilinmeyen hata'));
       }
@@ -1967,10 +1967,10 @@ const LabEquipmentTracker = () => {
   }));
 
   const purchaseStatusFilterOptions = getPurchaseStatusFilterOptions(purchaseStatusCounts);
+  const canViewOutflowReport = isAdmin || isSatinal || isSatinalLojistik;
   const visibleTabOptions = getVisibleTabOptions({
     canViewStock,
     canViewTalep,
-  const canViewOutflowReport = isAdmin || isSatinal || isSatinalLojistik;
     canViewDagit,
     isObserver,
     canManageUsers: canViewUsers,
@@ -1983,10 +1983,10 @@ const LabEquipmentTracker = () => {
     readyForOrderCount,
     wasteCount: wasteRecords.length
   });
+  if (canViewOutflowReport) visibleTabOptions.push({ value: 'outflow_3m', label: 'Son 3 Ay Çıkış' });
 
   const handleStatusCardClick = (key) => {
     if (!key) return;
-  if (canViewOutflowReport) visibleTabOptions.push({ value: 'outflow_3m', label: 'Son 3 Ay Çıkış' });
     setActiveTab('requests');
     setPurchaseQuickView('all');
     setPurchaseStatusFilter((current) => (current === key ? null : key));
@@ -2620,14 +2620,14 @@ const LabEquipmentTracker = () => {
             <Droplet size={15} /><span>{isLabTechnician ? 'Günlük İşlerim' : 'CEP DEPO'}</span>
           </button>
         )}
-        {!isLabTechnician && isFeatureOn('cep_depo') && (
-          <button className={`nv${activeTab === 'hareketler' ? ' on' : ''}`} onClick={() => navClick('hareketler')}>
-            <History size={15} /><span>Hareketler</span>
         {(isAdmin || isSatinal || isSatinalLojistik) && (
           <button className={`nv${activeTab === 'outflow_3m' ? ' on' : ''}`} onClick={() => navClick('outflow_3m')}>
             <BarChart2 size={15} /><span>Son 3 Ay Çıkış</span>
           </button>
         )}
+        {!isLabTechnician && isFeatureOn('cep_depo') && (
+          <button className={`nv${activeTab === 'hareketler' ? ' on' : ''}`} onClick={() => navClick('hareketler')}>
+            <History size={15} /><span>Hareketler</span>
           </button>
         )}
         {(isAdmin || isSatinalLojistik) && (
@@ -3444,12 +3444,12 @@ const LabEquipmentTracker = () => {
           </div>
         )}
 
-              {/* Fixed header/footer: the request summary and Teslim Al button never scroll out of view. */}
-              <div className="px-5 pt-4 pb-3 border-b">
-                <h2 className="text-lg font-bold mb-1">Malzeme Teslim Al</h2>
         {showReceiveForm && (
           <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
             <div className="bg-white rounded-xl w-full max-w-2xl max-h-[95vh] flex flex-col">
+              {/* Fixed header/footer: the request summary and Teslim Al button never scroll out of view. */}
+              <div className="px-5 pt-4 pb-3 border-b">
+                <h2 className="text-lg font-bold mb-1">Malzeme Teslim Al</h2>
                 <p className="text-sm text-gray-600">
                 <strong>{showReceiveForm.itemName}</strong><br/>
                 Talep No: {showReceiveForm.requestNumber}<br/>
@@ -4756,10 +4756,10 @@ const LabEquipmentTracker = () => {
                   {purchaseQuickView === 'ebys_prepare' ? 'EBYS formuna eklenecek talepler'
                     : purchaseQuickView === 'ebys_approval' ? 'Dış EBYS onayı bekleyen paketler'
                     : purchaseQuickView === 'receiving' ? 'Teslim alınacak siparişler'
+                    : purchaseQuickView === 'justified' ? 'Gerekçeli talepler (stok ideal seviyenin altında değilken açılanlar)'
                     : activeTab === 'orders' ? 'Açık siparişler' : 'Tüm satın alma kayıtları'}
                 </h3>
                 <p>{purchaseQuickView === 'ebys_approval'
-                    : purchaseQuickView === 'justified' ? 'Gerekçeli talepler (stok ideal seviyenin altında değilken açılanlar)'
                   ? `${displayedEbysBatches.length} paket · ${displayedPurchases.length} kalem gösteriliyor`
                   : purchaseQuickView === 'all' && displayedEbysBatches.length > 0
                     ? `${displayedPurchases.length} kayıt · ${displayedEbysBatches.length} EBYS paketi`
@@ -4787,12 +4787,12 @@ const LabEquipmentTracker = () => {
                     <AlertTriangle size={18} /> Gerekçeli talepler ({buyingPurchases.filter((p) => matchesPurchaseQuickView(p, 'justified')).length})
                   </button>
                 )}
-                  </button>
-                )}
-                <details className="purchase-tools">
                 {purchaseQuickView !== 'all' && (
                   <button type="button" onClick={() => openPurchaseTaskView('all', activeTab)} className="purchase-secondary-action">
                     Tüm kayıtları göster
+                  </button>
+                )}
+                <details className="purchase-tools">
                   <summary>Filtre ve Excel</summary>
                   <div className="purchase-tools-panel">
               <div className="flex flex-col sm:flex-row gap-2 w-full flex-wrap">
@@ -5060,12 +5060,12 @@ const LabEquipmentTracker = () => {
                             {purchase.stockAtRequest != null && <div className="text-amber-700">Talep anı stok: {Number(purchase.stockAtRequest)} · İdeal: {Number(purchase.idealAtRequest)}</div>}
                           </div>
                         )}
-                        <div>{purchase.requestedBy}</div>
-                        <div className="text-xs text-gray-500">{(() => { const d = purchase.requestedAt || purchase.requestDate; const dt = d ? new Date(d) : null; return dt && !isNaN(dt) ? dt.toLocaleDateString('tr-TR') : '-'; })()}</div>
-                      </td>
                       </td>
                       <td className="px-3 py-2">{purchase.requestedQty}</td>
                       <td className="px-3 py-2">
+                        <div>{purchase.requestedBy}</div>
+                        <div className="text-xs text-gray-500">{(() => { const d = purchase.requestedAt || purchase.requestDate; const dt = d ? new Date(d) : null; return dt && !isNaN(dt) ? dt.toLocaleDateString('tr-TR') : '-'; })()}</div>
+                      </td>
                       <td className="px-3 py-2">
                         <span className={`status-pill ${statusBadge.className}`}>{statusBadge.label}</span>
                         {purchase.approvedBy && <div className="text-xs text-gray-500 mt-1">Onaylayan: {purchase.approvedBy}</div>}
@@ -5187,12 +5187,12 @@ const LabEquipmentTracker = () => {
                         {purchase.stockAtRequest != null && <div className="text-amber-700">Talep anı stok: {Number(purchase.stockAtRequest)} · İdeal: {Number(purchase.idealAtRequest)}</div>}
                       </div>
                     )}
-                        {purchase.approvedBy && <div className="text-xs text-gray-500">Onaylayan: {purchase.approvedBy}</div>}
-                        {purchase.orderedBy && <div className="text-xs text-gray-500">Sipariş: {purchase.orderedBy} - {purchase.poNumber}</div>}
-                        {purchase.ebysBatchId && <div className="text-xs text-gray-500">Web paketi: {purchase.ebysBatchId}</div>}
 
                     {isExpanded && (
                       <div className="mobile-card-details">
+                        {purchase.approvedBy && <div className="text-xs text-gray-500">Onaylayan: {purchase.approvedBy}</div>}
+                        {purchase.orderedBy && <div className="text-xs text-gray-500">Sipariş: {purchase.orderedBy} - {purchase.poNumber}</div>}
+                        {purchase.ebysBatchId && <div className="text-xs text-gray-500">Web paketi: {purchase.ebysBatchId}</div>}
                         {purchase.ebysReference && <div className="text-xs font-medium text-indigo-700">Talep No: {purchase.ebysReference}</div>}
                         {batchProgress && purchase.ebysReference && <div className="text-xs text-indigo-600">Paket teslim: {batchProgress.completed}/{batchProgress.total}</div>}
                         {(purchase.status === 'SIPARIS_VERILDI' || purchase.status === 'KISMEN_GELDI' || purchase.status === 'GELDI') && (
@@ -6019,13 +6019,13 @@ const LabEquipmentTracker = () => {
           <CepDepo currentUser={currentUser} />
         )}
 
-        {activeTab === 'hareketler' && !isLabTechnician && isFeatureOn('cep_depo') && (
-          <Hareketler />
-        )}
         {activeTab === 'outflow_3m' && (isAdmin || isSatinal || isSatinalLojistik) && (
           <MainDepotOutflow />
         )}
 
+        {activeTab === 'hareketler' && !isLabTechnician && isFeatureOn('cep_depo') && (
+          <Hareketler />
+        )}
 
         {activeTab === 'tenders' && (isAdmin || isSatinalLojistik) && (
           <TenderReceipts items={unifiedStock} onSaved={loadUnifiedData} />
